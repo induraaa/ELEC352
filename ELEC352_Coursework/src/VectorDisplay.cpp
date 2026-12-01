@@ -1,4 +1,3 @@
-
 #include "VectorDisplay.h"
 
 bool VectorDisplay::Process(const float values[],
@@ -28,6 +27,21 @@ bool VectorDisplay::Process(const float values[],
             a = 1.0f;
 
         unsigned height = 1U + static_cast<unsigned>(7.0f * a + 0.5f);
+
+        // Keep the first two bars at one LED at the quiet levels in your photo.
+        static unsigned loudBlocks[2] = {};
+        const unsigned quietHeight[2] = {5U, 3U};
+
+        if (column < 2U)
+        {
+            if (height <= quietHeight[column])
+                loudBlocks[column] = 0U;
+            else if (loudBlocks[column] < 3U)
+                ++loudBlocks[column];
+
+            if (loudBlocks[column] < 3U)
+                height = 1U;
+        }
 
         uint16_t mask = static_cast<uint16_t>(1U << (15U - column));
 
