@@ -38,6 +38,12 @@ int main()
         }
     }
 
+    printf("SystemCoreClock: %lu Hz\r\n",
+           (unsigned long)SystemCoreClock);
+
+    printf("Calculated sample rate: %.1f Hz\r\n",
+           microphone.GetSampleRateHz());
+
     SpectrumAnalyser analyser;
 
     if (!analyser.Initialise(microphone.GetSampleRateHz()) ||
@@ -63,12 +69,23 @@ int main()
     float levels[BAND_COUNT] = {};
     uint16_t pattern[VectorDisplay::ROW_COUNT] = {};
 
+    uint8_t diagnosticFrames = 0U;
+
     while (1)
     {
-        matrix.Refresh();
+         matrix.Refresh();
 
         if (microphone.Update(samples, SAMPLE_COUNT))
         {
+            if (diagnosticFrames < 5U)
+            {
+                printf("Measured rate: %.1f Hz | Max gap: %.2f us\r\n",
+                       microphone.GetLastFrameSampleRateHz(),
+                       microphone.GetLastFrameMaxGapUs());
+
+                ++diagnosticFrames;
+            }
+
             if (analyser.Process(samples, SAMPLE_COUNT,
                                  levels, BAND_COUNT))
             {
