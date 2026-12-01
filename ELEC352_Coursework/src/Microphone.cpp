@@ -10,12 +10,7 @@ Microphone::Microphone()
       index_(0U),
       periodCycles_(0U),
       nextSampleCycle_(0U),
-      sampleRateHz_(0.0f),
-      firstSampleCycle_(0U),
-      previousSampleCycle_(0U),
-      maxSampleGapCycles_(0U),
-      lastFrameSampleRateHz_(0.0f),
-      lastFrameMaxGapUs_(0.0f)
+      sampleRateHz_(0.0f)
 {
 }
 
@@ -26,12 +21,6 @@ void Microphone::Initialise()
     samples_ = nullptr;
     sampleCount_ = 0U;
     index_ = 0U;
-
-    firstSampleCycle_ = 0U;
-    previousSampleCycle_ = 0U;
-    maxSampleGapCycles_ = 0U;
-    lastFrameSampleRateHz_ = 0.0f;
-    lastFrameMaxGapUs_ = 0.0f;
 
     __HAL_RCC_GPIOA_CLK_ENABLE();
     __HAL_RCC_ADC1_CLK_ENABLE();
@@ -109,12 +98,6 @@ bool Microphone::StartSampling(uint32_t sampleRateHz)
     nextSampleCycle_ = 0U;
     sampleRateHz_ = 0.0f;
 
-    firstSampleCycle_ = 0U;
-    previousSampleCycle_ = 0U;
-    maxSampleGapCycles_ = 0U;
-    lastFrameSampleRateHz_ = 0.0f;
-    lastFrameMaxGapUs_ = 0.0f;
-
     if (!ready_ || sampleRateHz == 0U || SystemCoreClock == 0U)
         return false;
 
@@ -166,29 +149,6 @@ bool Microphone::Update(float samples[], std::size_t sampleCount)
         return false;
     }
 
-    // Record the CPU cycle count when this ADC conversion completes.
-    const uint32_t sampleCycle = DWT->CYCCNT;
-
-    // Measure the time between consecutive samples.
-    if (index_ == 0U)
-    {
-        firstSampleCycle_ = sampleCycle;
-        previousSampleCycle_ = sampleCycle;
-        maxSampleGapCycles_ = 0U;
-    }
-    else
-    {
-        const uint32_t gapCycles =
-            sampleCycle - previousSampleCycle_;
-
-        if (gapCycles > maxSampleGapCycles_)
-        {
-            maxSampleGapCycles_ = gapCycles;
-        }
-
-        previousSampleCycle_ = sampleCycle;
-    }
-
     samples_[index_] = static_cast<float>(value);
     ++index_;
 
@@ -201,28 +161,6 @@ bool Microphone::Update(float samples[], std::size_t sampleCount)
 
     if (index_ == sampleCount_)
     {
-        // Calculate the measured sampling rate across the complete frame.
-        const uint32_t elapsedCycles =
-            sampleCycle - firstSampleCycle_;
-
-        if (sampleCount_ > 1U &&
-            elapsedCycles > 0U &&
-            SystemCoreClock > 0U)
-        {
-            lastFrameSampleRateHz_ =
-                (static_cast<float>(sampleCount_ - 1U) *
-                 static_cast<float>(SystemCoreClock)) /
-                static_cast<float>(elapsedCycles);
-        }
-
-        // Convert the largest gap between samples into microseconds.
-        if (SystemCoreClock > 0U)
-        {
-            lastFrameMaxGapUs_ =
-                (static_cast<float>(maxSampleGapCycles_) * 1000000.0f) /
-                static_cast<float>(SystemCoreClock);
-        }
-
         samples_ = nullptr;
         sampleCount_ = 0U;
         index_ = 0U;
@@ -235,14 +173,4 @@ bool Microphone::Update(float samples[], std::size_t sampleCount)
 float Microphone::GetSampleRateHz() const
 {
     return sampleRateHz_;
-}
-
-float Microphone::GetLastFrameSampleRateHz() const
-{
-    return lastFrameSampleRateHz_;
-}
-
-float Microphone::GetLastFrameMaxGapUs() const
-{
-    return lastFrameMaxGapUs_;
 }
