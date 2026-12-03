@@ -1,185 +1,63 @@
-# P6_Example_LEDMatrix
+# ELEC352 – Microphone Spectrum Display
 
-**Author:** Dr Ian S. Howard  
-School of Engineering, Computing and Mathematics  
-University of Plymouth
+A real-time audio spectrum display developed for the ELEC352 embedded programming coursework at the University of Plymouth. The system uses the microphone on the STM32 NUCLEO-F439ZI board to capture sound and displays its frequency content on a 16-column by 8-row LED matrix.
 
-An object-oriented C++ example for controlling the 16-column by 8-row LED matrix on the module support board with the **STM32 NUCLEO-F439ZI**, **PlatformIO**, and **STM32Cube HAL**.
+Each LED-matrix column represents one frequency band. The height of the bar indicates the relative strength of the signal in that band.
 
-The `LedMatrix` class owns the complete GPIO mapping and SPI3 peripheral, while `LedMatrixDemo` generates example images in a caller-owned `uint16_t pattern[8]` array. `main.cpp` passes this array to `LedMatrix` and controls the animation sequence and timing. This separates the mechanism used to refresh the physical display from the patterns the application wants to show.
+## Hardware and software
 
-## Learning objectives
+- **Microcontroller board:** STM32 NUCLEO-F439ZI
+- **Framework:** STM32Cube HAL
+- **Build environment:** PlatformIO
+- **Display:** 16-column × 8-row LED matrix on the module support board
+- **Input:** On-board microphone connected through the ADC
+- **Serial monitor:** 115200 baud via the ST-LINK Virtual COM Port
 
-This example introduces:
+## How it works
 
-- encapsulating GPIO and an SPI peripheral inside a C++ hardware class
-- constructors with explicit member assignments
-- a consistent `Initialise()` method
-- transmitting data through cascaded shift registers
-- refreshing a display by row multiplexing
-- representing a 16-column image with 16-bit row values
-- connecting an image generator and hardware driver through a plain bitmap array
-- separating logical image coordinates from physical wiring
+The application is divided into four main classes, each with a separate responsibility:
 
-## Hardware mapping
+1. **Microphone** – configures the ADC and collects blocks of microphone samples at a requested sampling rate.
+2. **SpectrumAnalyser** – removes the DC component, applies a Hann window, performs a 128-point FFT and converts the result into 16 frequency-band levels.
+3. **VectorDisplay** – converts the 16 band levels into an eight-row, 16-bit LED pattern.
+4. **LedMatrix** – transfers the pattern to the LED matrix and refreshes its rows using multiplexing.
 
-| Matrix signal | STM32 connection | Configuration |
-|---|---|---|
-| SPI3 clock | `PC10` | Alternate function 6 |
-| SPI3 MISO | `PC11` | Alternate function 6 |
-| SPI3 MOSI | `PC12` | Alternate function 6 |
-| Shift-register latch | `PB6` | Push-pull output |
-| Output enable | `PB12` | Active-low push-pull output |
-| Serial output | USART3 on `PD8`/`PD9`, 115200 baud | ST-LINK Virtual COM Port |
+The `main.cpp` file initialises the board and these classes, owns the sample, level and display arrays, and connects the stages. The main loop calls `Refresh()` continuously so the LED matrix keeps scanning while the microphone collects the next block. When a complete block is available, it is processed and the resulting pattern is loaded onto the matrix.
 
-The matrix receives data through SPI3 using MOSI and the clock. PC11 is configured as the associated SPI3 MISO pin for completeness, although this transmit-only example does not read data back from the display.
+If a processing stage fails, the loop skips that update and leaves the previous display pattern in place.
 
-All matrix-specific hardware information is contained in `LedMatrix`. The global SPI handle and matrix definitions previously located in `board.cpp` and `board.h` have been removed.
+## Sampling and spectrum settings
 
-## Initialisation structure
+The application uses the following settings:
 
-Common project infrastructure remains deliberately small:
+| Parameter | Value |
+|---|---:|
+| Sampling rate | 12,800 samples/second |
+| Samples per block | 128 |
+| Approximate block duration | 10 ms |
+| FFT size | 128 points |
+| FFT bin spacing | 100 Hz |
+| Display frequency bands | 16 |
+| FFT bins grouped per band | 4 |
+| Fixed amplitude reference | 100 counts |
+| Display range | 30 dB |
+| Automatic gain control | Disabled |
 
-```cpp
-void Board_Init()
-{
-    HAL_Init();
-    Serial_Init();
-}
-```
+The Nyquist frequency is 6.4 kHz, which is half the sampling rate. Frequencies above this limit cannot be represented uniquely by the sampled signal and may appear at incorrect lower frequencies due to aliasing.
 
-The matrix then initialises itself:
-
-```cpp
-LedMatrix matrix;
-matrix.Initialise();
-```
-
-`LedMatrix::Initialise()` performs the following operations:
-
-1. Enables GPIO ports B and C.
-2. Establishes safe latch and output-enable states.
-3. Configures PC10–PC12 for SPI3 alternate function 6.
-4. Configures PB6 and PB12 as control outputs.
-5. Configures SPI3 as an 8-bit mode-0 master.
-6. Clears and enables the matrix.
-
-The `SPI_HandleTypeDef` is a private member of `LedMatrix` and is explicitly cleared in the constructor before use.
-
-## Shift-register transfer
-
-The matrix electronics contain three cascaded eight-bit shift registers. Each row update transmits three bytes in this order:
-
-| Transfer order | Contents |
-|---:|---|
-| 1 | Right-hand eight-column pattern |
-| 2 | Left-hand eight-column pattern |
-| 3 | Three-bit physical row selection |
-
-The latch remains low while the 24 bits are shifted into place. A short high pulse then transfers the complete result to the display outputs. `SetRow()` temporarily disables the outputs during this operation to reduce visible ghosting.
-
-## Logical image representation
-
-A complete image is supplied as eight 16-bit row values:
-
-```cpp
-const uint16_t boxPattern[8] =
-{
-    0b1111111111111111,
-    0b1000000000000001,
-    0b1000000000000001,
-    0b1000000000000001,
-    0b1000000000000001,
-    0b1000000000000001,
-    0b1000000000000001,
-    0b1111111111111111
-};
-```
-
-Logical row 0 is the top row. Within each row, bit 15 represents the leftmost column and bit 0 represents the rightmost column.
-
-The PCB wiring reverses both the physical row numbering and the bit order within each eight-column group. `LedMatrix` performs those conversions internally, so application patterns can use the natural top-to-bottom, left-to-right representation.
-
-## Row multiplexing
-
-Only one physical row is selected at a time. The shared `LedMatrix` class stores a complete 8 x 16 logical image with `LoadPattern()` and advances the physical display by one row approximately every 1 ms when `Refresh()` is called. One complete eight-row scan therefore takes approximately 8 ms, corresponding to roughly 125 complete frames per second before allowing for small transfer overheads.
-
-`Refresh()` is non-blocking and is intended for later real-time applications that must continue processing while the display is multiplexed. This introductory project uses the convenience method `ShowPattern()`, which loads an image and repeatedly calls `Refresh()` for the requested duration before clearing the display.
-
-## Separation of responsibilities
-
-`LedMatrix` is responsible for:
-
-- GPIO and SPI3 initialisation
-- hardware pin mapping
-- SPI transfers and latch control
-- physical row and column conversion
-- display buffering and row multiplexing
-- non-blocking `Refresh()` support
-
-`LedMatrixDemo` is responsible for:
-
-- defining the rectangular border image
-- generating an image containing one pixel at a requested row and column
-- validating output lengths and pixel coordinates
-
-`main.cpp` is responsible for the moving-pixel sequence and how long each image
-remains visible. The two objects are constructed independently:
-
-```cpp
-LedMatrix matrix;
-matrix.Initialise();
-LedMatrixDemo demo;
-uint16_t pattern[LedMatrixDemo::ROW_COUNT] = {};
-
-if (demo.BuildBox(pattern, LedMatrixDemo::ROW_COUNT))
-{
-    matrix.ShowPattern(pattern, 3000U);
-}
-```
-
-For one pixel at the bottom-left corner:
-
-```cpp
-if (demo.BuildPixel(7U, 0U, pattern, LedMatrixDemo::ROW_COUNT))
-{
-    matrix.ShowPattern(pattern, 75U);
-}
-```
-
-`BuildBox()` and `BuildPixel()` fill the caller's array synchronously without
-accessing hardware or retaining its address. They require exactly eight output
-rows. Null pointers, incorrect row counts, or pixel coordinates outside rows
-0–7 and columns 0–15 return false and leave the output unchanged. The supplied
-count must describe actual valid storage.
-
-This matches the array interface used by `VectorDisplay` in the later projects.
-A bitmap uses `uint16_t` because each bit represents an LED. No class instance
-is passed between the image generator and hardware driver. The image generator
-can be compiled and tested without STM32 headers.
-
-`ShowPattern()` keeps the original blocking demonstration behaviour. For a later
-application that needs to perform other work, use `matrix.LoadPattern(pattern)`
-and call `matrix.Refresh()` frequently from the main loop.
-
-## Program behaviour
-
-The demonstration repeatedly:
-
-1. Displays a rectangular border for 3 seconds.
-2. Pauses for 500 ms.
-3. Scans one pixel across every row, starting at the bottom.
-4. Pauses for 500 ms.
-
-Each stage is reported through `printf()`. Serial output is available immediately after `Board_Init()`, with floating-point formatting enabled for consistency with later engineering examples.
+The analyser produces normalised display levels rather than calibrated sound-pressure measurements.
 
 ## Project structure
 
 ```text
-P6_Example_LEDMatrix/
+ELEC352_Coursework/
 ├── include/
 │   ├── LedMatrix.h
-│   └── LedMatrixDemo.h
+│   ├── LedMatrixDemo.h
+│   ├── Microphone.h
+│   ├── SpectrumAnalyser.h
+│   ├── VectorDisplay.h
+│   └── VectorSignalGenerator.h
 ├── lib/
 │   └── BoardSupport/
 │       ├── board.cpp
@@ -189,48 +67,51 @@ P6_Example_LEDMatrix/
 ├── src/
 │   ├── LedMatrix.cpp
 │   ├── LedMatrixDemo.cpp
+│   ├── Microphone.cpp
+│   ├── SpectrumAnalyser.cpp
+│   ├── VectorDisplay.cpp
+│   ├── VectorSignalGenerator.cpp
 │   ├── interrupts.cpp
 │   └── main.cpp
-├── .gitignore
+├── tests/
 ├── platformio.ini
 └── README.md
 ```
 
+The main application uses the Microphone, SpectrumAnalyser, VectorDisplay and LedMatrix classes. The demo and signal-generator files are retained as supporting coursework code; they are not part of the main microphone-processing sequence.
+
 ## Building and running
 
-1. Open the `P6_Example_LEDMatrix` folder in VS Code with the PlatformIO extension installed.
-2. Connect the NUCLEO-F439ZI through its ST-LINK USB connector and attach the module support board.
-3. Select **PlatformIO: Build**.
-4. Select **PlatformIO: Upload**.
-5. Open **PlatformIO: Serial Monitor** at **115200 baud**.
+1. Install [Visual Studio Code](https://code.visualstudio.com/) and the PlatformIO IDE extension.
+2. Open the `ELEC352_Coursework` folder in Visual Studio Code.
+3. Connect the NUCLEO-F439ZI board using its ST-LINK USB connection and attach the LED matrix module.
+4. In the PlatformIO toolbar, select **Build** to compile the project.
+5. Select **Upload** to program the board.
+6. Open the PlatformIO Serial Monitor and set the baud rate to **115200**.
 
-The matrix should alternate between the rectangular border and the complete moving-pixel scan while the serial monitor reports each stage.
+The serial monitor should first display:
 
-## Shared-class relationship
+```text
+Starting microphone spectrum display...
+```
 
-`include/LedMatrix.h` and `src/LedMatrix.cpp` are intentionally identical to the `LedMatrix` class used in `L4eg2_MicrophoneSpectrumAnalyser`. `LedMatrixDemo` remains specific to this introductory matrix demonstration.
+After the microphone has supplied a complete block and both processing stages have succeeded, it should display:
 
-## Changes and validation
+```text
+Setup successful. First display frame loaded.
+```
 
-`LedMatrixDemo.h`, `LedMatrixDemo.cpp`, `main.cpp` and this README were updated.
-The old `LedMatrixDemo(matrix)`, `ShowBox(duration)` and `ScanPixels(duration)`
-interface is replaced by independent construction and `BuildBox()`/`BuildPixel()`.
-Detailed comments and author headers are preserved or updated for the new roles.
-The hardware driver, board support, interrupts and PlatformIO configuration are
-unchanged. This revised array-based example is now incorporated into the
-combined lab collection.
+The LED matrix should then respond to sound, with stronger frequency components producing taller bars in their corresponding columns.
 
-Host checks cover the border image, all 128 pixel positions, output-array guards
-and invalid coordinates. The image generator compiles as standard C++11 without
-STM32 headers; `main.cpp` was syntax-checked using a minimal HAL substitute.
-These checks do not constitute a full STM32 firmware build or physical-board
-test, which remain unverified because the required toolchain is unavailable.
+## Demonstration
 
-## Place in the teaching sequence
+A demonstration video can be linked here once the final video has been uploaded:
 
-The same `LedMatrix.h/.cpp` is reused unchanged in the vector-display lab and
-coursework. `LedMatrixDemo` is a practice image source; it is not required in the
-final spectrum analyser.
+[Insert demonstration video link]
 
-See `../README_CLASS_PROGRESSION.md` for the complete class map, preparation
-exercises and coursework boundary.
+## Notes
+
+- The sample, band-level and display-pattern arrays are declared in `main()` and passed between the classes.
+- The microphone fills a complete 128-sample block before the analyser processes it.
+- The matrix refresh function is called on every pass through the main loop to maintain the multiplexed display.
+- The display is intended to show relative frequency content; it is not a calibrated audio measurement instrument.
