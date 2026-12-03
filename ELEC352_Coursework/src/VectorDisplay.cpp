@@ -28,7 +28,6 @@ bool VectorDisplay::Process(const float values[],
 
         unsigned height = 1U + static_cast<unsigned>(7.0f * a + 0.5f);
 
-        // Keep the first two bars at one LED at the quiet levels in your photo.
         static unsigned loudBlocks[2] = {};
         const unsigned quietHeight[2] = {5U, 3U};
 
